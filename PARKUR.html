@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Çatı parkuru</title>
+<meta name="claude:search" content="Gün batımında şehir çatılarında oynanan, birinci şahıs 3D parkur oyunu. Oyuncu koşar, atlar, kayar, tırmanır ve duvarda koşarak bitişe ulaşır. Klavye ve fareyle oynanır.">
+<style>
+:root{--ink:#fff4e6;--shade:rgba(24,20,32,.72);--hot:#ffb04a;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+html,body{margin:0;height:100%;overflow:hidden;background:#1d1a28;color:var(--ink);font:15px/1.6 system-ui,sans-serif}
+canvas{display:block}
+#hud{position:fixed;left:16px;top:calc(12px + env(safe-area-inset-top,0px));font-size:28px;font-weight:700;text-shadow:0 2px 6px #000;font-variant-numeric:tabular-nums}
+#hud small{display:block;font-size:13px;font-weight:400}
+#msg{position:fixed;left:0;right:0;top:64%;text-align:center;font-size:20px;font-weight:700;text-shadow:0 2px 8px #000}
+#dot{position:fixed;left:50%;top:50%;width:4px;height:4px;margin:-2px;border-radius:2px;background:#fffa}
+#lines{position:fixed;inset:0;pointer-events:none;opacity:0;background:repeating-conic-gradient(from 0deg,#fff0 0 5deg,#fff5 5.3deg,#fff0 5.6deg 11deg);-webkit-mask:radial-gradient(transparent 45%,#000);mask:radial-gradient(transparent 45%,#000)}
+#prog{position:fixed;left:30%;right:30%;top:calc(18px + env(safe-area-inset-top,0px));height:5px;background:#0006}#bar{height:100%;width:0;background:var(--hot)}
+#tut{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(24px + env(safe-area-inset-bottom,0px));width:min(520px,86vw);padding:12px 18px;background:var(--shade);border-left:4px solid var(--hot);text-align:center;pointer-events:none}#tut b{font-size:20px}kbd{border:1px solid #fff9;border-radius:4px;padding:0 6px;font:700 13px system-ui}
+#vig{position:fixed;inset:0;pointer-events:none;background:radial-gradient(transparent 55%,#000a)}
+#menu{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:center;padding:8vw;background:var(--shade)}
+h1{font-size:clamp(40px,8vw,88px);line-height:1;margin:0 0 16px}
+#menu p{max-width:60ch;margin:4px 0}
+button{align-self:flex-start;margin-top:20px;font:700 18px system-ui;padding:12px 28px;border:0;border-radius:4px;background:var(--hot);color:#241608;cursor:pointer}
+</style>
+</head>
+<body>
+<div id="lines"></div><div id="prog"><div id="bar"></div></div><div id="vig"></div><div id="dot"></div>
+<div id="hud"><span id="time">0.00</span><small id="spd"></small></div>
+<div id="msg"></div><div id="tut"></div>
+<div id="menu">
+<h1>Çatı parkuru</h1>
+<p id="sub">Beş mahalleyi geç ve zirvedeki turuncu halkaya ulaş. Shift’i basılı tuttukça hızlanırsın.</p>
+<p><b>WASD</b> koş, <b>Shift</b> depar, <b>Boşluk</b> atla, <b>C</b> kay veya yuvarlan, <b>R</b> son noktaya dön.</p>
+<p>Engele doğru koşarsan üstünden aşar ya da tırmanırsın. Duvar koşusu için havada duvara yaklaş ve W’ye basılı tut, sonra tekrar atla. Yüksekten düşerken yere değmeden C’ye bas. Bilgisayarda oynanır.</p>
+<button id="go">Oyuna başla</button><div><button id="m_tut">Öğretici</button> <button id="m_run">Parkur</button> <button id="m_box">Serbest mod</button></div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=id=>document.getElementById(id),T=THREE;
+const ren=new T.WebGLRenderer({antialias:true});
+ren.setPixelRatio(Math.min(devicePixelRatio,1.75));ren.setSize(innerWidth,innerHeight);
+ren.shadowMap.enabled=true;ren.shadowMap.type=T.PCFSoftShadowMap;
+ren.toneMapping=T.ACESFilmicToneMapping;ren.outputEncoding=T.sRGBEncoding;
+document.body.prepend(ren.domElement);
+const scene=new T.Scene();scene.fog=new T.Fog(0xd99a7c,40,260);
+const cam=new T.PerspectiveCamera(78,innerWidth/innerHeight,.05,320);cam.rotation.order='YXZ';scene.add(cam);
+onresize=()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();ren.setSize(innerWidth,innerHeight)};
+
+const sunDir=new T.Vector3(-.6,.42,-.5).normalize();
+const sky=new T.Mesh(new T.SphereGeometry(280,32,16),new T.ShaderMaterial({side:T.BackSide,fog:false,uniforms:{s:{value:sunDir}},
+vertexShader:'varying vec3 v;void main(){v=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+fragmentShader:`uniform vec3 s;varying vec3 v;
+float h(vec2 p){return fract(sin(dot(p,vec2(12.9,78.2)))*43758.5);}
+float n(vec2 p){vec2 i=floor(p),f=fract(p);f*=f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+1.),f.x),f.y);}
+void main(){float y=max(v.y,0.);vec3 c=mix(vec3(.93,.55,.36),vec3(.16,.27,.52),pow(y,.45));
+float d=max(dot(normalize(v),s),0.);c+=vec3(1.,.6,.3)*pow(d,12.)*.5+vec3(1.,.9,.7)*pow(d,900.)*3.;
+vec2 p=v.xz/(y+.12)*2.;float k=n(p)*.6+n(p*2.7)*.3+n(p*7.)*.15;
+c=mix(c,vec3(1.,.68,.55),smoothstep(.55,.85,k)*smoothstep(.02,.2,y)*.7);gl_FragColor=vec4(c,1.);}`}));
+scene.add(sky);
+scene.add(new T.HemisphereLight(0x9db4ff,0x5a3d30,.65));
+const sun=new T.DirectionalLight(0xffc28a,1.7);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);
+Object.assign(sun.shadow.camera,{left:-35,right:35,top:35,bottom:-35,far:160});sun.shadow.bias=-.0005;
+scene.add(sun,sun.target);
+
+function tex(draw){const c=document.createElement('canvas');c.width=c.height=256;draw(c.getContext('2d'));
+const t=new T.CanvasTexture(c);t.wrapS=t.wrapT=T.RepeatWrapping;t.encoding=T.sRGBEncoding;t.anisotropy=8;return t}
+function grain(g,base,n){g.fillStyle=base;g.fillRect(0,0,256,256);for(let i=0;i<n;i++){const v=Math.random()<.5?0:255;g.fillStyle=`rgba(${v},${v},${v},${Math.random()*.13})`;const s=1+Math.random()*3;g.fillRect(Math.random()*256,Math.random()*256,s,s)}}
+const roofT=tex(g=>{grain(g,'#8d857c',9000);g.strokeStyle='#0004';g.lineWidth=2;g.strokeRect(0,0,256,256);for(let i=0;i<8;i++){g.fillStyle='#2a221c22';g.beginPath();g.ellipse(Math.random()*256,Math.random()*256,30,16,i,0,7);g.fill()}});
+const wallT=tex(g=>{grain(g,'#a9705a',5000);for(let x=0;x<2;x++)for(let y=0;y<2;y++){const X=x*128+30,Y=y*128+24;g.fillStyle='#d8cbb8';g.fillRect(X-5,Y-5,78,90);g.fillStyle=Math.random()<.3?'#ffca73':'#26344a';g.fillRect(X,Y,68,80);g.fillStyle='#8884';g.fillRect(X+32,Y,4,80)}});
+const metalT=tex(g=>{grain(g,'#6d7478',4000);for(let x=0;x<256;x+=32){g.fillStyle='#0004';g.fillRect(x,0,5,256)}});
+const mat=(t,r=.9,m=0)=>new T.MeshStandardMaterial({map:t,bumpMap:t,bumpScale:.03,roughness:r,metalness:m});
+const roofM=mat(roofT),wallM=mat(wallT),metalM=mat(metalT,.45,.6);
+
+const solids=[];
+function box(x,y0,y1,z,w,d,side=wallM,top=roofM,solid=true){
+const h=y1-y0,g=new T.BoxGeometry(w,h,d),uv=g.attributes.uv,dim=[[d,h],[d,h],[w,d],[w,d],[w,h],[w,h]];
+for(let i=0;i<24;i++){const f=i/4|0,s=f==2||f==3||side.map!==wallT?3:6;uv.setXY(i,uv.getX(i)*dim[f][0]/s,uv.getY(i)*dim[f][1]/s)}
+const m=new T.Mesh(g,[side,side,top,top,side,side]);m.position.set(x,y0+h/2,z);m.castShadow=m.receiveShadow=true;scene.add(m);
+if(solid)solids.push({a:[x-w/2,y0,z-d/2],b:[x+w/2,y1,z+d/2]});return m}
+const metal=(x,y0,y1,z,w,d,s)=>box(x,y0,y1,z,w,d,metalM,metalM,s);
+
+// parkur: her harf bir bölüm
+const glow=c=>new T.MeshBasicMaterial({color:c});
+const red=new T.MeshStandardMaterial({color:0xe8541e,roughness:.55,emissive:0x3a1000});
+const paint=(x,y0,y1,z,w,d)=>box(x,y0,y1,z,w,d,red,red);
+const zones=[['Eski mahalle','vgsgcvgd',0xffffff,0xffb04a],['Sanayi','csvpcwdv',0x9fb4bd,0x5be0c0],['Liman','vWsbcgwd',0xc8a890,0x6ab8ff],['Merkez','pxcswpdb',0xa9a6d6,0xff6ad5],['Zirve','wcvsWdxp',0xffd9a0,0xfff08a]];
+const marks=[];let z=6,y=0,wm,neon,n=0;
+function deco(x,yy,zz){const k=n++%4;
+if(k==0){const t=new T.Mesh(new T.CylinderGeometry(1,1,1.8,14),metalM);t.position.set(x,yy+2.4,zz);t.castShadow=true;scene.add(t);metal(x,yy,yy+1.5,zz,.9,.9)}
+else if(k==1)metal(x,yy,yy+.9,zz,1.3,1.8);
+else if(k==2){box(x,yy,yy+2.2,zz,1.2,1.2,wm,roofM);metal(x,yy+2.2,yy+2.9,zz,.3,.3,false)}
+else{metal(x,yy,yy+3.4,zz,.14,.14,false);box(x,yy+2.6,yy+3.4,zz,.1,2.4,neon,neon,false)}}
+function roof(d,cp=true){box(0,-40,y,z-d/2,10,d,wm,roofM);if(cp){const o=solids[solids.length-1];o.cp=true}
+for(const q of[-1,1]){metal(q*4.85,y,y+.25,z-d/2,.3,d);for(let a=4;a<d-2;a+=7)deco(q*4.2,y,z-a-(q>0?3:0))}
+const z0=z;z-=d;return z0}
+zones.forEach(([name,plan,tint,col],zi)=>{
+wm=wallM.clone();wm.color.set(tint);neon=glow(col);
+const za=roof(16);marks.push([za,name]);
+for(const q of[-1,1])box(q*4.4,y,y+5,za-5,.3,.3,neon,neon,false);box(0,y+5,y+5.5,za-5,9.1,.3,neon,neon,false);
+for(const c of plan){
+if(c=='v'){z-=3;const a=roof(24);for(let i=0;i<3;i++)paint(0,y,y+1,a-7-i*6,9.4,.5)}
+else if(c=='g'){z-=4.5;roof(12)}
+else if(c=='s'){z-=3;const a=roof(24);for(const o of[8,16]){paint(0,y+1.15,y+4.5,a-o,10,.8)}}
+else if(c=='c'){z-=2;y+=2.2;roof(16)}
+else if(c=='d'){z-=4;y-=4;roof(18)}
+else if(c=='w'||c=='W'){const q=c=='w'?1:-1;paint(q*3.4,-40,y+5.5,z-5,1.4,20);z-=10;roof(16)}
+else if(c=='p'){for(let i=0;i<5;i++){z-=2.6;paint(i%2?1.2:-1.2,-40,y,z-1.1,2.2,2.2);z-=2.2}z-=2.6;roof(12)}
+else if(c=='b'){metal(0,y-.35,y,z-8,.7,16);for(let a=2;a<16;a+=6)box(0,-40,y-.35,z-a,.5,.5,metalM,metalM,false);z-=16;roof(12)}
+else if(c=='x'){z-=3;const a=roof(24);paint(0,y,y+1.3,a-9,9.4,3);box(0,y,y+3.2,a-12.5,9.4,4,wm,roofM)}}
+});
+z-=3;roof(20);const finishZ=z+8;
+const goal=new T.Mesh(new T.TorusGeometry(2,.18,12,48),glow(0xff8a1f));goal.position.set(0,y+2.2,finishZ-2);scene.add(goal);
+
+// uzaktaki şehir
+for(let i=0;i<300;i++){const q=i%2?1:-1,h=-20+Math.random()*30;
+box(q*(20+Math.random()*100),-40,h,30-Math.random()*(60-z),6+Math.random()*10,6+Math.random()*10,wallM,roofM,false).castShadow=false}
+const ground=new T.Mesh(new T.PlaneGeometry(900,900),new T.MeshStandardMaterial({color:0x3a3138}));ground.rotation.x=-Math.PI/2;ground.position.y=-40;scene.add(ground);
+
+// öğretici (x=-600)
+const TX=-600,SX=600,lessons=[],roofAt=(x,y,z,w,d)=>{box(x,-40,y,z,w,d,wallM,roofM);solids[solids.length-1].cp=true};
+{let z=6,y=0;const L=(d,title,text)=>{lessons.push([z,title,text]);roofAt(TX,y,z-d/2,10,d);const a=z;z-=d;return a};
+L(20,'Bak ve yürü','Fareyle etrafa bak, <kbd>W A S D</kbd> ile ilerle.');
+z-=4.5;L(20,'Depar ve atlama','<kbd>Shift</kbd> ile koş, kenarda <kbd>Boşluk</kbd>a bas.');
+let a=L(18,'Engel aşma','Turuncu engele doğru <kbd>W</kbd> ile koş. Gerisini karakter yapar.');paint(TX,y,y+1,a-9,9.4,.5);
+a=L(20,'Kayma','Koşarken <kbd>C</kbd>ye bas ve kirişin altından geç.');paint(TX,y+1.15,y+4.5,a-10,10,.8);
+z-=2;y+=2.2;L(16,'Tırmanma','Duvara doğru zıpla ve <kbd>W</kbd>yi bırakma.');
+paint(TX+3.4,-40,y+5.5,z-5,1.4,20);z-=10;L(16,'Duvar koşusu','Turuncu duvara doğru zıpla, <kbd>W</kbd> basılı kalsın. Karşıya yaklaşınca yine <kbd>Boşluk</kbd>.');
+lessons[lessons.length-2][1]='Duvar koşusu';lessons[lessons.length-2][2]=lessons[lessons.length-1][2];
+lessons[lessons.length-1][1]='Güzel koşu';lessons[lessons.length-1][2]='Sıradaki atlayış yüksek. İlerle.';
+z-=4;y-=4;L(20,'Yuvarlanma','Aşağı düşerken yere değmeden <kbd>C</kbd>ye bas.');
+L(10,'Hazırsın','Halkaya kadar koş, asıl parkur başlasın. <kbd>R</kbd> seni son kayda döndürür.');
+var tutEnd=z+6;const t=new T.Mesh(new T.TorusGeometry(1.8,.16,12,40),glow(0xff8a1f));t.position.set(TX,y+2,z+4);scene.add(t)}
+for(let i=0;i<90;i++){const q=i%2?1:-1;box(TX+q*(20+Math.random()*80),-40,-18+Math.random()*24,30-Math.random()*230,9,9,wallM,roofM,false)}
+
+// serbest harita (x=600): 9x9 çatı
+const orbs=[],H4=[0,1.8,3.6,1.8],orbG=new T.OctahedronGeometry(.45),orbM=glow(0x6affd8);
+function orb(x,y,z){const o=new T.Mesh(orbG,orbM);o.position.set(x,y,z);scene.add(o);orbs.push(o)}
+for(let i=0;i<9;i++)for(let j=0;j<9;j++){const x=SX+(i-4)*17,z=(j-4)*17,y=H4[(i+j)%4],k=(i*5+j*3)%7,m=wallM.clone();
+m.color.setHSL(((i*7+j)%9)/9,.25,.75);box(x,-40,y,z,13,13,m,roofM);solids[solids.length-1].cp=true;
+if(k==0){paint(x,y,y+1,z-2,8,.5);paint(x,y,y+1,z+3,8,.5)}
+else if(k==1)paint(x,y+1.15,y+4.5,z,8,.8);
+else if(k==2){box(x-2,y,y+1.8,z,4,4,m,roofM);box(x+2,y,y+3.6,z,4,4,m,roofM);orb(x+2,y+4.8,z)}
+else if(k==3){paint(x,y,y+.15,z,2.5,2.5);solids[solids.length-1].pad=true;orb(x,y+5,z)}
+else if(k==4){paint(x+8.5,y-4,y+5.5,z,.8,13);orb(x+6.8,y+3,z)}
+else if(k==5&&j<8){const yy=Math.min(y,H4[(i+j+1)%4]);metal(x,yy-.35,yy,z+8.5,.8,4.2);orb(x,y+1.2,z+8.5)}
+else{metal(x+3,y,y+.9,z+3,2,2);metal(x-4,y,y+6,z-4,.3,.3,false);if((i+j)%2)orb(x,y+1.2,z)}}
+let mode='tut',ts=-1,next=0,got=0,soft=false;
+
+// kollar, bacaklar, toz
+const skin=new T.MeshStandardMaterial({color:0xb97f5e,roughness:.7}),cloth=new T.MeshStandardMaterial({color:0x252b38,roughness:.85}),glove=new T.MeshStandardMaterial({color:0x1b1b1f});
+function part(p,geo,m,x,y,z,rx=0){const o=new T.Mesh(geo,m);o.position.set(x,y,z);o.rotation.x=rx;p.add(o);return o}
+const cyl=(a,b,h)=>new T.CylinderGeometry(a,b,h,12),bx=(w,h,d)=>new T.BoxGeometry(w,h,d);
+const arms=[-1,1].map(q=>{const a=new T.Group();
+part(a,cyl(.05,.075,.46),cloth,0,0,.14,-Math.PI/2);part(a,cyl(.047,.047,.08),red,0,0,-.11,Math.PI/2);
+part(a,bx(.095,.045,.11),glove,0,0,-.2);for(let i=0;i<4;i++)part(a,bx(.019,.022,.08),skin,-.035+i*.024,-.008,-.29,-.25);
+part(a,bx(.025,.025,.07),skin,-q*.065,-.01,-.21).rotation.y=q*.5;a.userData={s:q,p:new T.Vector3(q*.33,-.45,-.5),r:new T.Vector3()};cam.add(a);return a});
+const body=new T.Group();scene.add(body);
+const legs=[-1,1].map(q=>{const g=new T.Group();g.position.set(q*.16,.85,.15);part(g,cyl(.1,.07,.85),cloth,0,-.42,0);part(g,bx(.13,.1,.3),red,0,-.82,-.08);body.add(g);return g});
+const dn=120,dp=new Float32Array(dn*3),dv=[...Array(dn)].map(()=>new T.Vector3());dp.fill(-999);
+const dg=new T.BufferGeometry();dg.setAttribute('position',new T.BufferAttribute(dp,3));
+const dustP=new T.Points(dg,new T.PointsMaterial({color:0xe8d5bd,size:.11,transparent:true,opacity:.6}));dustP.frustumCulled=false;scene.add(dustP);
+let di=0;function puff(k){for(let i=0;i<k;i++){const j=di++%dn;dp.set([P.x,P.y+.05,P.z],j*3);dv[j].set((Math.random()-.5)*4,Math.random()*1.8,(Math.random()-.5)*4)}}
+let dip=0,dipV=0,flow=0,zi=-1;
+
+// ses
+let ac,noise,wind;
+function audio(){if(ac)return;try{ac=new AudioContext();noise=ac.createBuffer(1,ac.sampleRate,ac.sampleRate);const d=noise.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;
+const s=ac.createBufferSource(),f=ac.createBiquadFilter();s.buffer=noise;s.loop=true;f.frequency.value=500;wind=ac.createGain();wind.gain.value=0;s.connect(f).connect(wind).connect(ac.destination);s.start()}catch(e){}}
+function thud(v,freq=300,len=.12){if(!ac)return;const s=ac.createBufferSource(),f=ac.createBiquadFilter(),g=ac.createGain(),t=ac.currentTime;s.buffer=noise;f.frequency.value=freq;g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.001,t+len);s.connect(f).connect(g).connect(ac.destination);s.start(t,Math.random()*.5,len)}
+
+const P=new T.Vector3(),V=new T.Vector3(),spawn=new T.Vector3(0,0,3),R=.35;
+let yaw=0,pitch=0,play=false,time=0,done=false,ground_=false,coyote=0,buffer=0,H=1.8,eye=1.65,slide=0,mantle=null,wall=null,wallT_=0,used=null,roll=0,bob=0,tilt=0,shake=0,slow=0,msgT=0;
+const keys={};
+const say=(t,s=1.6)=>{$('msg').textContent=t;msgT=s};
+function respawn(){P.copy(spawn);V.set(0,0,0);yaw=pitch=roll=slide=slow=0;mantle=wall=used=null;H=1.8;dip=dipV=flow=0}
+function setMode(m){mode=m;zi=ts=-1;time=next=0;done=false;
+m=='box'?spawn.set(SX,H4[0]+.01,4):spawn.set(m=='tut'?TX:0,.01,3);respawn();$('tut').style.display=m=='tut'?'block':'none';$('prog').style.display=m=='box'?'none':'block';
+if(m=='box')say('Serbest mod: '+orbs.length+' kristali topla',4);if(m=='run')say('Parkur başladı',2.5)}
+function hit(x,y,z,h){for(const s of solids)if(x+R>s.a[0]&&x-R<s.b[0]&&y+h>s.a[1]&&y<s.b[1]&&z+R>s.a[2]&&z-R<s.b[2])return s;return null}
+addEventListener('keydown',e=>{keys[e.code]=1;if(e.code=='Space'){buffer=.14;e.preventDefault()}
+if(e.code=='KeyT'&&play&&mode=='tut')setMode('run');
+if(e.code=='KeyR'){respawn()}});
+addEventListener('keyup',e=>keys[e.code]=0);
+function start(){audio();play=true;$('menu').style.display='none';try{const p=ren.domElement.requestPointerLock();if(p&&p.catch)p.catch(()=>{})}catch(e){}}
+$('go').onclick=start;
+for(const m of['tut','run','box'])$('m_'+m).onclick=()=>{setMode(m);start()};
+ren.domElement.onclick=()=>{if(play&&!document.pointerLockElement)start()};
+function pause(){play=false;$('menu').style.display='flex';$('go').textContent=done?'Yeniden oyna':'Devam et'}
+document.addEventListener('pointerlockchange',()=>{if(!document.pointerLockElement&&play)pause()});
+addEventListener('keydown',e=>{if(e.code=='Escape'&&play)pause()});
+addEventListener('mousemove',e=>{if(!play||(!document.pointerLockElement&&!e.buttons))return;yaw-=e.movementX*.0022;pitch=Math.max(-1.45,Math.min(1.45,pitch-e.movementY*.0022))});
+
+function step(dt){
+if(!done&&mode=='run')time+=dt;
+if(next>0&&(next-=dt)<=0){setMode('box');return}
+buffer-=dt;coyote-=dt;slide-=dt;slow-=dt;
+if(mantle){const m=mantle;m.t+=dt/m.dur;const k=Math.min(m.t,1),up=Math.min(k*1.6,1),fw=Math.max(0,(k-.45)/.55);
+P.set(m.from.x+(m.to.x-m.from.x)*fw,m.from.y+(m.to.y-m.from.y)*up,m.from.z+(m.to.z-m.from.z)*fw);
+if(k>=1){mantle=null;V.copy(m.v);ground_=true}return}
+const fx=-Math.sin(yaw),fz=-Math.cos(yaw),f=(keys.KeyW?1:0)-(keys.KeyS?1:0),r=(keys.KeyD?1:0)-(keys.KeyA?1:0);
+let wx=fx*f-fz*r,wz=fz*f+fx*r;const l=Math.hypot(wx,wz)||1;wx/=l;wz/=l;
+const spd=Math.hypot(V.x,V.z);
+const crouch=keys.KeyC||keys.ControlLeft;
+if(ground_&&crouch&&spd>5&&slide<-.3){slide=.8;V.x*=1.18;V.z*=1.18;thud(.35,900,.6)}
+const sliding=slide>0&&ground_;
+const want=sliding||crouch?.9:1.8;
+if(want<H||!hit(P.x,P.y+.01,P.z,want))H=want;
+const max=slow>0?2.5:H<1?3:keys.ShiftLeft?8.8+flow*2.7:6.5;
+flow=Math.max(0,Math.min(1,flow+((keys.ShiftLeft&&spd>6)||wall?dt*.25:spd<4?-dt:0)));
+if(sliding){V.x*=1-.7*dt;V.z*=1-.7*dt}
+else{const a=ground_?11:(f||r?2:0),k=Math.min(1,a*dt);V.x+=(wx*max-V.x)*k;V.z+=(wz*max-V.z)*k}
+// duvar koşusu
+let n=null,ws=null;
+if(!ground_&&f>0&&spd>3.5)for(const[dx,dz]of[[1,0],[-1,0],[0,1],[0,-1]]){const s=hit(P.x+dx*.45,P.y+.3,P.z+dz*.45,1.2);
+if(s&&s!==used&&s.b[1]>P.y+1.5&&Math.abs(dx*fx+dz*fz)<.7){n={x:-dx,z:-dz};ws=s;break}}
+if(n&&wallT_<1.7&&V.y<3){if(!wall){V.y=2.4;wallT_=0}wall={n,s:ws};wallT_+=dt;V.y-=5*dt;V.x-=n.x*2*dt;V.z-=n.z*2*dt}
+else{if(wall)used=wall.s;wall=null;V.y-=22*dt}
+if(buffer>0){
+if(wall){V.x+=wall.n.x*5.5;V.z+=wall.n.z*5.5;V.y=7.5;used=wall.s;wall=null;buffer=0;thud(.4)}
+else if(coyote>0){V.y=7.8;buffer=coyote=0;slide=0;ground_=false;dipV+=.7;puff(8);thud(.3)}}
+// eksen eksen çarpışma
+for(const ax of['x','z']){P[ax]+=V[ax]*dt;const s=hit(P.x,P.y,P.z,H);if(!s)continue;
+const i=ax=='x'?0:2,rise=s.b[1]-P.y,back=V[ax]>0?s.a[i]-R-.001:s.b[i]+R+.001;
+if(rise<.4&&!hit(P.x,s.b[1]+.001,P.z,H)){P.y=s.b[1]+.001;continue}
+P[ax]=back;
+if(f>0&&rise<2.3){const to=P.clone();to.y=s.b[1]+.001;to[ax]+=Math.sign(V[ax])*(R*2+.15);
+if(!hit(to.x,to.y,to.z,1.8)){const vault=rise<1.3&&spd>4;mantle={from:P.clone(),to,t:0,dur:vault?.32:.7,v:vault?V.clone().setY(0):new T.Vector3(),rise};thud(.5,500,.2);H=1.8;return}}
+V[ax]=0}
+P.y+=V.y*dt;const was=ground_;ground_=false;
+const s=hit(P.x,P.y,P.z,H);
+if(s){if(V.y<0){P.y=s.b[1]+.001;ground_=true;coyote=.12;wallT_=0;used=null;
+if(!was){const v=-V.y;
+if(v>20){say('Çok sert düştün');respawn();return}
+if(mode=='tut'&&v>13&&!crouch){say('Yere değmeden önce C’ye bas');respawn();return}
+if(v>13&&!soft){if(crouch){roll=.001;say('Yuvarlanma başarılı')}else{slow=1.2;V.x*=.25;V.z*=.25;shake=.35;say('Sert iniş. Düşerken C’ye bas')}}
+if(v>4){dipV-=v*.17;puff(v*2|0);thud(Math.min(.9,v/18),220,.2);shake=Math.max(shake,v/90)}}
+soft=false;if(s.pad){V.y=15;ground_=false;soft=true;thud(.7,900,.3);return}
+if(s.cp&&(mode=='box'||s.b[2]<spawn.z-3)){spawn.set((s.a[0]+s.b[0])/2,s.b[1]+.01,mode=='box'?(s.a[2]+s.b[2])/2+4:s.b[2]-1.2);if(mode=='run')say('Kayıt noktası')}}
+else P.y=s.a[1]-H-.001;V.y=0}
+if(P.y<spawn.y-14){say('Boşluğa düştün');respawn()}
+if(mode=='tut'&&P.z<tutEnd&&ground_)setMode('run');
+if(mode=='run'&&!done&&P.z<finishZ&&ground_){done=true;next=4;say('Bitirdin! '+time.toFixed(2)+' sn. Serbest mod açılıyor',4)}}
+
+let last=0,acc=0;
+function frame(t){requestAnimationFrame(frame);
+const dt=Math.min((t-last)/1000||0,.05);last=t;
+if(play){acc+=dt;while(acc>1/120){step(1/120);acc-=1/120}
+msgT-=dt;if(msgT<0)$('msg').textContent=''}
+const spd=Math.hypot(V.x,V.z),moving=play&&(ground_||wall)&&slide<=0&&spd>1;
+const prev=Math.floor(bob/Math.PI);if(moving)bob+=dt*(4+spd);
+if(Math.floor(bob/Math.PI)!=prev)thud(.12+spd/60,wall?600:350,.08);
+eye+=((H<1?.65:1.65)-eye)*Math.min(1,dt*12);
+tilt+=((wall?(wall.n.x*Math.cos(yaw)-wall.n.z*Math.sin(yaw))*-.2:slide>0?.06:0)-tilt)*Math.min(1,dt*8);
+let flip=0;if(roll){roll+=dt/.55;flip=-roll*Math.PI*2;if(roll>=1)roll=flip=0}
+shake*=Math.pow(.02,dt);
+cam.position.set(P.x,P.y+eye+(moving?Math.abs(Math.sin(bob))*.07:0)+dip-shake*.6-(roll?Math.sin(roll*Math.PI)*.8:0),P.z);
+cam.rotation.set(pitch+flip+(Math.random()-.5)*shake*.1,yaw,tilt-((keys.KeyD?1:0)-(keys.KeyA?1:0))*.018+(moving?Math.sin(bob)*.006:0));
+cam.fov+=(76+Math.max(0,spd-4)*2.6-cam.fov)*Math.min(1,dt*6);cam.updateProjectionMatrix();
+dipV+=(-dip*130-dipV*15)*dt;dip+=dipV*dt;
+const sl=slide>0&&ground_,air=!ground_&&!wall,k=Math.min(1,dt*14),mt=mantle?Math.min(mantle.t,1):0;
+for(const a of arms){const{s:q,p,r}=a.userData,w=moving?Math.sin(bob+(q>0?Math.PI:0)):0,run=Math.min(1,spd/9);
+let x=q*(.34-run*.04),Y=-.43+w*.11*run,Z=-.48-w*.2*run,rx=.35+w*.55*run,ry=q*.18,rz=0;
+if(mantle){x=q*.27;Y=-.08-mt*.55;Z=-.55+mt*.15;rx=.5-mt*1.3;ry=0}
+else if(sl){x=q*.5;Y=-.38;Z=-.35;rx=.1;ry=-q*.5}
+else if(wall&&Math.sign(tilt)!=q){x=q*.5;Y=-.12+Math.sin(bob)*.05;rx=.3;ry=-q*.5;rz=-q*1.2}
+else if(air){x=q*.42;Y=-.3+Math.max(-.12,Math.min(.14,-V.y*.015));rx=.55;rz=q*.35}
+p.lerp(new T.Vector3(x,Y,Z),k);r.lerp(new T.Vector3(rx,ry,rz),k);a.position.copy(p);a.rotation.set(r.x,r.y,r.z)}
+body.position.set(P.x,P.y,P.z);body.rotation.y=yaw;body.visible=!roll;
+legs.forEach((g,i)=>{const to=sl?1.45-i*.25:mantle?Math.sin(mt*5+i*2)*.7:air?.7-i*.9:moving?Math.sin(bob+i*Math.PI)*.9:0;
+g.rotation.x+=(to-g.rotation.x)*k;g.position.y=sl?.3:.85;g.position.z=sl?-.3:.15});
+for(let j=0;j<dn;j++){dv[j].y-=4*dt;dp[j*3]+=dv[j].x*dt;dp[j*3+1]+=dv[j].y*dt;dp[j*3+2]+=dv[j].z*dt}dg.attributes.position.needsUpdate=true;
+if(sl&&play)puff(1);
+$('lines').style.opacity=Math.max(0,(spd-7)/5);
+$('bar').style.width=Math.max(0,Math.min(100,(3-P.z)/(3-(mode=='tut'?tutEnd:finishZ))*100))+'%';
+if(mode=='tut'&&ts+1<lessons.length&&P.z<lessons[ts+1][0]&&ground_){ts++;const l=lessons[ts];$('tut').innerHTML='<b>'+(ts+1)+'/'+lessons.length+' '+l[1]+'</b><br>'+l[2]+'<br><small>T: öğreticiyi atla</small>';if(ts){say('Harika!',1);thud(.3,2500,.25)}}
+for(const o of orbs){o.rotation.y+=dt*2;if(play&&o.visible&&Math.hypot(o.position.x-P.x,o.position.y-P.y-1,o.position.z-P.z)<1.4){o.visible=false;got++;thud(.4,3000,.3);say(got==orbs.length?'Hepsini topladın!':got+'/'+orbs.length+' kristal')}}
+while(mode=='run'&&zi+1<marks.length&&P.z<marks[zi+1][0]){zi++;if(play)say(marks[zi][1],2.5)}
+ground.position.set(P.x,-40,P.z);
+if(wind)wind.gain.value=play?Math.min(.3,(spd+Math.abs(V.y))/60):0;
+sky.position.copy(cam.position);goal.rotation.y+=dt;
+sun.position.copy(P).addScaledVector(sunDir,70);sun.target.position.copy(P);
+$('time').textContent=mode=='run'?time.toFixed(2):mode=='box'?got+'/'+orbs.length+' kristal':'Öğretici';$('spd').textContent=Math.round(spd*3.6)+' km/sa';
+ren.render(scene,cam)}
+setMode('tut');requestAnimationFrame(frame);
+</script>
+</body>
+</html>
